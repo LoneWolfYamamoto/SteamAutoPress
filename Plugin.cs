@@ -1,4 +1,37 @@
-// SteamAutoPress 1.1.2 (SharpPluginLoader 2.0.0, Monster Hunter World: Iceborne 15.23, build 421810).
+// SteamAutoPress 1.2.1 (SharpPluginLoader 2.0.0, Monster Hunter World: Iceborne 15.23, build 421810).
+//
+// 1.2.0, FuelMultiplier (10 by default = the game as it is): the game's "x10 fuel" choice (save slot byte slot+0x26A548
+// = 1) reads its multiplier from the table exe+0x3E96978 = {1, 10} (int32 x 2, in .data, not save data). Six functions
+// read it, each time anew: the fuel cost 10 x m (exe+0x5C9900), the fuel check (exe+0x5C9FF0), count x m of a reward
+// (exe+0x5C9430; kinds 4 and 6 stay x1), DrawLane (exe+0x5C99E0) and the jackpot multiplier (exe+0x5C99B0: the jackpot
+// draws 2 m + 8 times, rank 5 x m, then the kind 4 unlocks, then rank 6 x1 about m times). While the plugin is on, the
+// second entry of that table is set to FuelMultiplier (1 .. 1000), so with the game's x10 choice each round costs
+// 10 x FuelMultiplier fuel and gives FuelMultiplier times the items, by the game's own code. Rewards above the item box's
+// 9999 are turned into money by the game (sell price x the rest, capped at 99,999,999) as with x10.
+//   - Changed (written or set back) only between rounds: in the states 4, 5, 10 and 11 (each checks the fuel for the next
+//     round and moves to 6 within one game update, so a state seen by the plugin has not done that yet), 10 and 11 only
+//     with no jackpot pending (cs+0x4A0 == 0), and outside the rounds (0..3, 13, 14, sFacility 0). Never in 6..9 or 12.
+//     So the fuel check, the payment, the lanes and any jackpot of one round always see the same value (the jackpot
+//     fixes 2 m + 8 draws at its start and re-reads m at every draw). A new value is written once it has stayed for 0.3 s.
+//   - Set back to 10 when the plugin turns off (key, menu, any stop), FuelMultiplier is set to 10, the Steamworks is left
+//     and at unload, at the next such state (OnUpdate tries every frame; one log line while it waits). Only when the
+//     table still holds the value written. Unloaded in the middle of a round: left as it is and logged (the next load
+//     of this plugin or closing the game sets it back). MultTick and RestoreMult share one lock.
+//   - Start check: the six table reads (five lea at exe+0x5C991F, 0x5C9B7C, 0x5C99CF, 0x5CA015, 0x5C944A) point to the
+//     table, and the table is {1, 10}. {1, 2..1000} at load is taken as left by an earlier load of this plugin in the
+//     same process (the game never writes it): it is set back to 10 when allowed. Anything else: not used.
+//   - The plugin's own fuel checks (AutoRestart, the round line) and the item log check read the table each time.
+//   - JackpotPace works up to 2 x 1000 + 8 draws (1.1.2: 1000).
+//   - Above 18 only when no reward table has more than 36 different ids of rank 4 and 6 (MultCap): the Steamworks screen's
+//     list of the jackpot items has 36 slots and no size check. Else at most 18, logged and shown on the overlay.
+//   - At unload (may run on another thread) it is set back only outside the rounds (0..3, 13, 14, sFacility 0).
+// 1.2.1: QuietRankSixDraws (default true). With x1000 the
+//   jackpot has about 1,000 rank-6 draws (King Armor Sphere x1 each); each queued a pop-up, and the 19 pop-ups (0.25 s each)
+//   held the draws: 13 s and 16 s with FastDrawSeconds 0. A hook on the screen's pop-up list function (exe+0xAD33B0, its
+//   only caller the GUI event +0x664D90) leaves out kind-6 entries while the plugin is on, the game's x10 fuel choice is selected and
+//   the table holds a multiplier above 10 that this plugin wrote. The items are given before (in +0x6661B0); only the pop-up and its sound are left out. With FastJackpot and
+//   FastDrawSeconds 0 that is one draw a frame: about 8 s at 135 frames a second (else the game's 0.4 s or
+//   FastDrawSeconds between draws, without the pop-ups). The hook is set up at load only when the start bytes are as expected.
 //
 // Plays the Steamworks minigame from inside the game: it gives the game the right key for each step of a round, skips
 // the jackpot movie and starts the next run of rounds after a jackpot. The idea comes from AutoSteamApp ("Automatic
@@ -41,7 +74,7 @@
 //      hand are faster too.
 //   2. FastJackpot: after a round this plugin pressed, the 1 s wait of state 11 (cs+0x474, before a jackpot and before
 //      a bonus-time change) is set to 0, and in the jackpot the wait between two draws (cs+0x494, 0.4 s) is set to
-//      FastDrawSeconds (0 .. 0.4, default 0.05). The number of draws, the items and the box are the game's. The plugin's
+//      FastDrawSeconds (0 .. 0.4, default 0 in the public build). The number of draws, the items and the box are the game's. The plugin's
 //      own waits go too: the jackpot movie is skipped as soon as the game takes the skip key (1.0.0 waited 0.2 s; in the
 //      first 0.3 s of the movie a frame or frame count that is not ready yet means "try again", not "give up"), and a
 //      restart writes the shorter of cs+0x464 and cs+0x468 (0.1 s, the wait the game itself uses before a round it starts
@@ -193,6 +226,7 @@ using ImGuiNET;
 using SharpPluginLoader.Core;
 using SharpPluginLoader.Core.Configuration;
 using SharpPluginLoader.Core.Entities;
+using SharpPluginLoader.Core.Memory;
 
 namespace SteamAutoPress
 {
@@ -230,7 +264,7 @@ namespace SteamAutoPress
         // After a round this plugin pressed: no 1 s wait before a jackpot or a bonus-time change, FastDrawSeconds between the
         // jackpot draws instead of 0.4 s, the jackpot movie skipped at once, and a restart with the short wait.
         public bool FastJackpot { get; set; } = true;
-        // 0 .. 0.4 (seconds); 0 = one draw per frame. Values outside are clamped, anything not a number gives 0.05.
+        // 0 .. 0.4 (seconds); 0 (default) = one draw per frame. Values outside are clamped, anything not a number gives 0.05.
         public float FastDrawSeconds { get => _fastDrawSeconds; set => _fastDrawSeconds = Clamp(value, 0f, 0.4f, 0.05f); }
         // After a round this plugin pressed: the game does not wait for the hunter's action at a bonus-time change, nor for
         // the 3 s of an event with a timer.
@@ -265,8 +299,21 @@ namespace SteamAutoPress
         // nothing; with a larger PopupSeconds it spaces the rounds out too.
         public bool EvenRounds { get; set; } = false;
 
-        private float _fastWaitSeconds = 0f, _fastDrawSeconds = 0.05f, _popupSeconds = 0.5f;
-        private int _rewardPopupLimit = 1;
+        // ---- 1.2.0 ----
+        // With the game's "x10 fuel" choice: the multiplier used instead of 10 while the plugin is on (fuel per round
+        // 10 x this, items x this, jackpot 2 x this + 8 draws). 1 .. 1000; 10 = the game as it is. Values outside are clamped.
+        public int FuelMultiplier { get => _fuelMultiplier; set => _fuelMultiplier = value < 1 ? 1 : value > 1000 ? 1000 : value; }
+
+        // ---- 1.2.1 (on by default) ----
+        // 1.2.1: true = while the plugin is on and the fuel multiplier table holds a value above 10 written by this plugin,
+        // the jackpot's rank-6 draws (King Armor Sphere x1, about FuelMultiplier of them, only with the game's x10 fuel
+        // choice selected) show no pop-up and play no sound.
+        // The items are given before the pop-up is queued (the game's +0x6661B0), so nothing is lost; the jackpot then takes
+        // about one frame a draw (with FastJackpot and FastDrawSeconds 0) instead of waiting for free pop-ups.
+        public bool QuietRankSixDraws { get; set; } = true;
+
+        private float _fastWaitSeconds = 0f, _fastDrawSeconds = 0f, _popupSeconds = 0.5f;
+        private int _rewardPopupLimit = 1, _fuelMultiplier = 10;
         private static float Clamp(float v, float lo, float hi, float bad) => !float.IsFinite(v) ? bad : v <= lo ? lo : v >= hi ? hi : v;
     }
 
@@ -274,7 +321,7 @@ namespace SteamAutoPress
     {
         public string Name => "SteamAutoPress";
         public string Author => "LoneWolfYamamoto";
-        private const string Ver = "1.1.2";
+        private const string Ver = "1.2.1";
         private const uint Build421810 = 0x66D13CB6;
 
         // ---------- game addresses (RVA, build 421810) ----------
@@ -598,8 +645,10 @@ namespace SteamAutoPress
             ("screen constructor: waiting list, its count, status panel", 0xAD2BBF,
                 "48 8D BB 10 3B 00 00 48 8B CF E8 ?? ?? ?? ?? 48 83 C7 18 48 83 EE 01 75 EE 4C 89 A3 D8 3C 00 00 48 8D 8B E0 3E 00 00"),
             ("screen constructor: status panel constructor", 0xAD2C61, "E8 ?? ?? ?? ??"),
+            // 1.2.1: the first 10 bytes are not compared: QuietRankSixDraws hooks this function, and its jump stays there
+            // after this plugin is reloaded while the game runs (InstallQuietHook checks them itself)
             ("waiting list add", RvaPopupAdd,
-                "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 30 4C 8B F2 4C 8B F9 8B 52 08 41 8B 7E 0C 41 8B 76 10 41 8B 6E 14 " +
+                "?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 48 89 74 24 18 57 41 56 41 57 48 83 EC 30 4C 8B F2 4C 8B F9 8B 52 08 41 8B 7E 0C 41 8B 76 10 41 8B 6E 14 " +
                 "48 FF 81 D8 3C 00 00 48 8B 81 D8 3C 00 00 4C 8D 04 40 4A 8D 1C C1 48 8D 8B F8 3A 00 00"),
             ("pop-up update: first pop-up", 0xAD43CA, "48 8D B9 58 2B 00 00"),
             ("pop-up update: 19 pop-ups, then the count", 0xAD4522,
@@ -735,7 +784,15 @@ namespace SteamAutoPress
         private bool _tablesOk;      // the reward tables can be read for the item log check
         private bool _gaugeOk;       // the item log check may work out whether a round can reach a jackpot
         private bool _seasonOk;      // the item log check may count only the reward table the jackpot draws from
-        private uint _mult0 = 1, _mult1 = 10;
+        private uint _mult0 = 1, _mult1 = 10;   // the table as the game ships it (1.2.0: the fallback; the live table is read each time)
+        // 1.2.0, FuelMultiplier: its start check; the value written into the table's second entry (0: none written by this
+        // plugin, the entry is the game's 10); the entry as read in the last frame (for the status text)
+        private bool _multOk;
+        private string _multNote = "not checked";
+        private int _multWritten;
+        private int _multLive = 10;
+        private const int GameMult = 10, MultMax = 1000;
+        private static readonly long[] MultReaders = { 0x5C991F, 0x5C9B7C, 0x5C99CF, 0x5CA015, 0x5C944A };   // lea reg, [table]
         private string _notReady = "not checked", _restartNote = "not checked", _skipNote = "not checked", _tablesNote = "not checked",
                        _gaugeNote = "not checked", _seasonNote = "not checked";
         // fast mode: the start check of each part (FastWaits, FastJackpot's two game waits, FastResult, FastEvents) and of the
@@ -888,6 +945,7 @@ namespace SteamAutoPress
                 if (cfgNote != null) { Log.Warn("[SteamAutoPress] " + cfgNote); Write(cfgNote); }
                 _toggle = HotKey.Parse(_config.ToggleKey);
                 CheckGame();
+                InstallQuietHook();
                 if (_config.Enabled && !_ready)
                 {
                     _config.Enabled = false;
@@ -904,7 +962,9 @@ namespace SteamAutoPress
                           $"reward tables {(_tablesOk ? "readable" : "NOT used (" + _tablesNote + "): the item log check counts 2 x mult + 8 new jackpot ids")}, " +
                           $"jackpot forecast {(_gaugeOk ? "usable" : "NOT used (" + _gaugeNote + "): the item log check counts the jackpot ids for every round")}, " +
                           $"reward table choice {(_seasonOk ? "usable" : "NOT used (" + _seasonNote + "): the item log check counts the six tables together")}, " +
-                          $"fuel cost {(_costOk ? $"as exe+0x{RvaCost:X} (10 x {{{_mult0}, {_mult1}}})" : "NOT readable: AutoRestart is not usable")}, " +
+                          $"fuel cost {(_costOk ? $"as exe+0x{RvaCost:X} (10 x {{{_mult0}, {_mult1}}}, the table read each time)" : "NOT readable: AutoRestart is not usable")}, " +
+                          $"FuelMultiplier {_config.FuelMultiplier} {(_multOk ? "usable (with the game's x10 fuel choice, while on)" : "NOT usable: " + _multNote)}, " +
+                          $"quiet rank-6 draws: {_quietNote}, " +
                           $"fast mode: {FastText()}, log={_logPath ?? "off"}";
                 Log.Info("[SteamAutoPress] " + msg);
                 Write(msg);
@@ -953,11 +1013,34 @@ namespace SteamAutoPress
                           && Rel(_exe + RvaCost + 11, 5) == _exe + RvaGetSlot
                           && Rel(_exe + RvaCost + 31, 7) == _exe + RvaFuelTable
                           && Matches(_exe + 0x666711, "E8 ?? ?? ?? ??") && Rel(_exe + 0x666711, 5) == _exe + RvaCost;
+            // 1.2.0: {1, 2..1000} is taken as left by an earlier load of this plugin (FuelMultiplier): the game's 10 is kept as
+            // the base and the entry is set back when allowed (MultTick / RestoreMult)
+            _multOk = false;
+            _multWritten = 0;
             if (costFn && TryRead(_exe + RvaFuelTable, out uint m0) && TryRead(_exe + RvaFuelTable + 4, out uint m1)
                 && m0 >= 1 && m0 <= 1000 && m1 >= 1 && m1 <= 1000)
             {
-                _mult0 = m0; _mult1 = m1; _costOk = true;
-                if (m0 != 1 || m1 != 10) Write($"note: the fuel multipliers are {{{m0}, {m1}}}, not {{1, 10}}; the values read are used");
+                _costOk = true;
+                if (m0 == 1 && m1 != GameMult) { _mult0 = 1; _mult1 = GameMult; }
+                else { _mult0 = m0; _mult1 = m1; }
+                if (m0 != 1 || m1 != 10) Write($"note: the fuel multipliers are {{{m0}, {m1}}}, not {{1, 10}}");
+                _multLive = (int)m1;
+                string multBad = null;
+                foreach (var r in MultReaders)
+                    if (!Matches(_exe + r, "48 8D ?? ?? ?? ?? ??") || Rel(_exe + r, 7) != _exe + RvaFuelTable) { multBad = $"the table read at exe+0x{r:X} is not as expected"; break; }
+                if (multBad == null && Rel(_exe + RvaHasFuel + 0x25, 7) != _exe + RvaFuelTable) multBad = "the fuel check does not read the table";
+                if (multBad == null && m0 != 1) multBad = $"the table is {{{m0}, {m1}}} (another mod?)";
+                if (multBad == null)
+                {
+                    _multOk = true;
+                    _multNote = null;
+                    if (m1 != GameMult)
+                    {
+                        _multWritten = (int)m1;   // set back to 10 by MultTick / RestoreMult when allowed
+                        Write($"FuelMultiplier: the table is {{1, {m1}}} at load, left by an earlier load of this plugin (the game never writes it): set back to {GameMult} when allowed");
+                    }
+                }
+                else { _multNote = multBad; Write("FuelMultiplier not usable: " + multBad); }
             }
             else Write($"the fuel cost function exe+0x{RvaCost:X} or its table is not as expected: AutoRestart is not usable");
 
@@ -1244,6 +1327,10 @@ namespace SteamAutoPress
         {
             try
             {
+                _quietOn = false;
+                try { _quietHook?.Disable(); } catch { }
+                try { int q = System.Threading.Interlocked.Exchange(ref _quietSkipped, 0); if (q > 0) Write($"QUIET: {q} pop-ups of rank-6 draws left out in a jackpot not seen to its end"); } catch { }
+                try { RestoreMult("the plugin is unloaded", true); } catch { }
                 try { RestoreWaits("the plugin is unloaded"); } catch { }
                 try { RestorePopups("the plugin is unloaded", true); } catch { }
                 try { Write($"unload. this session: {_totRounds} rounds pressed, {_totPresses} presses written, {_totPerfect} rounds with 3 hits, {_totSkips} jackpot movies skipped, {_totRestarts} restarts, {FastCountText(_tot)}"); } catch { }
@@ -1528,7 +1615,7 @@ namespace SteamAutoPress
             string key;
             bool stuck4 = c != null && c.Enabled && _sawActive && _lastSt == 4 && now - _fourSince > 10.0;
             if (c == null || !c.ShowStatus) key = null;
-            else if (c.Enabled) key = $"on|{_sawActive}|{_runRounds}|{_press}|{_roundOpen}|{_runSkips}|{_runRestarts}|{_logShown}|{stuck4}|{FastActive}";
+            else if (c.Enabled) key = $"on|{_sawActive}|{_runRounds}|{_press}|{_roundOpen}|{_runSkips}|{_runRestarts}|{_logShown}|{stuck4}|{FastActive}|{_multLive}|{_multOk}|{MultWant()}|{c.FuelMultiplier}|{_slotMultIdx}";
             else if (_flash != null && now < _flashUntil) key = "flash|" + _flash;
             else key = null;
             if (key == _overlayKey) return;
@@ -1547,7 +1634,7 @@ namespace SteamAutoPress
                      : stuck4 ? $"結果のあとの場面で 10 秒以上止まっています。画面の会話などを進めてください。{counts}"
                      : _roundOpen && !_press ? $"この回は押しません。この回はご自分で押してください。{counts}"
                      : counts;
-                _overlay = $"{JaTitle}：入{(FastActive ? "、速く回す" : "")}（{tail}）";
+                _overlay = $"{JaTitle}：入{(FastActive ? "、速く回す" : "")}{MultText()}（{tail}）";
             }
             else
             {
@@ -1559,8 +1646,24 @@ namespace SteamAutoPress
                      : stuck4 ? $"waiting for more than 10 s after the result: please go on with the dialog on screen. {counts}"
                      : _roundOpen && !_press ? $"this round is left to you. {counts}"
                      : counts;
-                _overlay = $"{EnTitle}: ON{(FastActive ? ", fast" : "")} ({tail})";
+                _overlay = $"{EnTitle}: ON{(FastActive ? ", fast" : "")}{MultText()} ({tail})";
             }
+        }
+
+        // 1.2.0: the fuel multiplier in the status text ("" while it is the game's 10 and FuelMultiplier is 10)
+        private string MultText()
+        {
+            var c = _config;
+            if (c == null) return "";
+            int want = MultWant();
+            if (!_multOk)
+                return want == GameMult ? "" : T("、燃料の倍率は使えません（わけは記録のファイルに）", ", the fuel multiplier cannot be used (see the log file)");
+            if (want == GameMult && _multLive == GameMult) return "";
+            if (_slotMultIdx == 0)
+                return T($"、燃料の倍率 ×{want} は、ゲームで燃料 10 倍を選んだときに効きます", $", fuel x{want} works with the game's x10 fuel choice");
+            string capped = want < c.FuelMultiplier ? T("（この起動では 18 まで。わけは記録に）", " (at most 18 in this session; see the log)") : "";
+            if (_multLive == want) return T($"、燃料 ×{want}（1 回 {10 * want:N0}）", $", fuel x{want} ({10 * want:N0} a round)") + capped;
+            return T($"、燃料 ×{want} は回の切れ目で切り替えます（いまは ×{_multLive}）", $", fuel x{want} from the next break between rounds (now x{_multLive})") + capped;
         }
 
         // a fast mode part is on and usable (FastJackpot always has the plugin's own waits)
@@ -1608,12 +1711,19 @@ namespace SteamAutoPress
                 if (c == null) return;
                 double now = Now;
                 _frameNo++;
+                // 1.2.1: the quiet rank-6 draws only while on, with a multiplier above 10 that this plugin wrote
+                _quietOn = _quietReady && c.Enabled && c.QuietRankSixDraws && _multOk && _slotMultIdx == 1 && _multWritten > GameMult && _multLive == _multWritten;
+                System.Threading.Volatile.Write(ref _quietStamp, Environment.TickCount64);
                 bool front = GameInFront();
                 bool down = front && _toggle.IsDown;
                 if (down && !_toggleWas) SetEnabled(!c.Enabled, "key " + c.ToggleKey);
                 _toggleWas = down;
                 if (c.Enabled != _lastEnabled) EnabledChanged(c.Enabled, "another plugin (the menu mod?)");
                 if (c.Enabled) Tick(now);
+                // 1.2.0, FuelMultiplier: set the table back once the plugin is off or FuelMultiplier is 10 (not in a jackpot;
+                // tried again every frame until it is done)
+                if (_multWritten != 0 && (!c.Enabled || c.FuelMultiplier == GameMult || !_multOk))
+                    RestoreMult(!c.Enabled ? "the plugin is off" : !_multOk ? "FuelMultiplier is not usable" : "FuelMultiplier is 10");
                 // FastWaits: set the game's waits back once the plugin is off (key, menu, stop) or FastWaits is switched off
                 if (_fwCs != 0 && (!c.Enabled || !c.FastWaits)) RestoreWaits(!c.Enabled ? "the plugin is off" : "FastWaits is off");
                 // FastPopups: the same for the pop-up times (in use: FastPopupsTick in Tick)
@@ -1681,6 +1791,11 @@ namespace SteamAutoPress
                       $"rewards waiting for a pop-up at most {(_popupMaxJp >= 0 ? _popupMaxJp.ToString() : "?")} of {PopupCount} in the jackpot");
                 _jpDraws = _jpHolds = 0;
             }
+            if (prev == 12)
+            {
+                int q = System.Threading.Interlocked.Exchange(ref _quietSkipped, 0);
+                if (q > 0) Write($"  QUIET jackpot: {q} pop-ups of rank-6 draws not queued (the items were given before; see the item log line)");
+            }
             if (prev == 12) _holdSince = 0;
             if (st == 12)
             {
@@ -1691,6 +1806,8 @@ namespace SteamAutoPress
                 _holdSince = 0;
                 _queueMaxJp = -1;
                 _popupMaxJp = _popupCount;   // this frame's (PopupTick ran before this)
+                int q0 = System.Threading.Interlocked.Exchange(ref _quietSkipped, 0);
+                if (q0 > 0) Write($"  QUIET: {q0} pop-ups of rank-6 draws left out before this jackpot (an earlier jackpot not seen to its end)");
                 if (_lastRoundOurs) _jackpotAfterOurs = true;
             }
             if (_restartAt > 0 && (st == 7 || st == 8))
@@ -1844,8 +1961,9 @@ namespace SteamAutoPress
             else
             {
                 var log = LogIds(n);
-                uint mult = !_costOk ? 10u : (multIdx == 1 ? _mult1 : _mult0);   // the game: table[idx < 2 ? idx : 0]
-                int cap = (int)Math.Min(2u * mult + 8u, 1000u);
+                uint mult = LiveMult(multIdx);   // the game: table[idx < 2 ? idx : 0]; 1.2.0: read each time (FuelMultiplier)
+                if (mult == 0) mult = MultMax;   // not readable: the most draws
+                int cap = (int)Math.Min(2u * mult + 8u, 2u * MultMax + 8u);
                 int active = ActiveTable(out var tNote);
                 HashSet<int> jp = null;
                 string src = tNote;
@@ -1883,6 +2001,7 @@ namespace SteamAutoPress
             if (!TryRead(_exe + RvaFacility, out long fac)) { Fail("the sFacility pointer"); return; }
             if (fac == 0)
             {
+                RestoreMult("left the Steamworks");    // 1.2.0: nothing reads the table outside the Steamworks
                 RestoreWaits("left the Steamworks");   // writes nothing while sFacility is 0: the object is kept until it is seen again
                 RestorePopups("left the Steamworks");  // only while the screen is in sMhGUI's GUI list; else kept and tried again
                 if (_sawActive) Stop("left the Steamworks (sFacility is 0)", T("蒸気機関から出ました", "left the Steamworks"));
@@ -1901,6 +2020,7 @@ namespace SteamAutoPress
             if (!PopupTick(cs, st)) return;   // 1.1.1: the reward pop-ups; false: the screen's data is not as expected and the plugin stopped
             FastWaitsTick(cs, st, now);
             FastPopupsTick(st, now);          // 1.1.2
+            MultTick(cs, st, now);            // 1.2.0
 
             // 1) the result of the last write
             if (_pending != null)
@@ -2092,7 +2212,9 @@ namespace SteamAutoPress
             { Stop("the save slot could not be read before the restart", T("セーブデータを読めませんでした", "could not read the save data")); return; }
             if (gauge != 0) { Stop($"after the jackpot the gauge is {gauge}, not 0", T("大当たりのあとのゲージが 0 ではありません", "the gauge is not 0 after the jackpot")); return; }
             bool takesFuel = unchecked(mode - 1) > 2;
-            int cost = 10 * (int)((mult < 2 ? mult : 0) == 0 ? _mult0 : _mult1);
+            uint liveMult = LiveMult(mult);   // 1.2.0: the table as it is now (FuelMultiplier)
+            if (liveMult == 0) { Stop("the fuel multiplier table is not readable or not 1..1000 before the restart", T("燃料の倍率を読めませんでした", "could not read the fuel multiplier")); return; }
+            int cost = 10 * (int)liveMult;
             if (takesFuel)
             {
                 if (natural + stored < cost) { Stop($"out of fuel: natural {natural} + stored {stored} < cost {cost}", T("燃料がなくなりました", "out of fuel")); return; }
@@ -2261,7 +2383,9 @@ namespace SteamAutoPress
                 if (idxEC != idxA0) WriteOnce($"slot:{idxA0}:{idxEC}", $"note: save slot index UD+0xA0 = {idxA0}, UD+0xEC = {idxEC} (the game reads +0xA0 here)");
             }
             bool takesFuel = slotOk && unchecked(mode - 1) > 2;   // StartRound skips the fuel in modes 1..3
-            int cost = _costOk && slotOk ? 10 * (int)((mult < 2 ? mult : 0) == 0 ? _mult0 : _mult1) : -1;
+            uint liveMult = _costOk && slotOk ? LiveMult(mult) : 0u;   // 1.2.0: the table as it is now (not changed since StartRound)
+            int cost = liveMult > 0 ? 10 * (int)liveMult : -1;
+            _slotMultIdx = slotOk ? mult : -1;
 
             Write($"ROUND {_roundNo} (state {st}): answer {a0}-{a1}-{a2} (step -> key), lucky {lucky}, bonus {bonus}; " +
                   (slotOk ? $"mode {mode}, fuel natural {natural} stored {stored} (this round took {(takesFuel ? $"{takenN} natural + {takenS} stored" : "none")}, cost {(cost >= 0 ? cost.ToString() : "?")}), " +
@@ -2485,6 +2609,270 @@ namespace SteamAutoPress
                 Write($"FAST waits set back ({why}): {back} of {written} back to the game's 0.25 / 0.35 / 0.35 / 0.4 / 0.5 / 0.1 s" +
                       (other > 0 ? $", {other} no longer held the value written and were left as they are{(other == written ? " (the game built the object again?)" : "")}" : "") +
                       (err != null ? $", a write failed: {err}" : ""));
+            }
+        }
+
+        // ---------- 1.2.1: quiet rank-6 jackpot draws ----------
+        // The jackpot gives each draw's item inside +0x6661B0 (box, money for an overflow, the item log cs+0x18) and only then
+        // queues a GUI event whose handler (+0x664D90 -> jmp +0xAD33B0, the only caller) puts the item into the Steamworks
+        // screen's list of rewards waiting for a pop-up (count screen+0x3CD8, no size check) and plays its sound. Kind 6 comes
+        // only from the jackpot. While _quietOn, a kind-6 entry is not put into that list: no pop-up, no sound, the list does
+        // not grow, so JackpotPace does not hold the draws. Everything else calls the game's function as it is.
+        public delegate void QueuePopupFn(nint screen, nint item);
+        private const long RvaQueuePopup = 0xAD33B0;
+        private static readonly byte[] QueuePopupHead = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x30 };
+        private Hook<QueuePopupFn> _quietHook;
+        private QueuePopupFn _quietFn, _quietOriginal;
+        private volatile bool _quietReady, _quietOn;
+        private int _quietSkipped;
+        private long _quietStamp;
+        private volatile bool _quietTimedOut; // OnUpdate's last tick: a plugin muted by a menu mod (OnUpdate not called) does not leave the pop-ups out after 1.5 s
+        private string _quietNote = "not set up";
+
+        private void InstallQuietHook()
+        {
+            try
+            {
+                if (!_config.QuietRankSixDraws) { _quietNote = "off (QuietRankSixDraws false): nothing hooked"; return; }
+                if (!_ready || !_multOk) { _quietNote = "NOT used: " + (!_ready ? _notReady : _multNote); return; }
+                var head = new byte[QueuePopupHead.Length];
+                if (!TryReadBytes(_exe + RvaQueuePopup, head, head.Length)) { _quietNote = "NOT used: the pop-up list function is not readable"; return; }
+                for (int i = 0; i < head.Length; i++)
+                    if (head[i] != QueuePopupHead[i])
+                    {
+                        _quietNote = head[0] == 0xE9 || head[0] == 0xFF
+                            ? $"NOT used: another hook sits on the pop-up list function exe+0x{RvaQueuePopup:X} (or this plugin was reloaded while the game runs: restart the game to use QuietRankSixDraws)"
+                            : $"NOT used: the start bytes differ at exe+0x{RvaQueuePopup:X}";
+                        return;
+                    }
+                _quietFn = OnQueuePopup;
+                var h = Hook.Create(_exe + RvaQueuePopup, _quietFn);
+                _quietHook = h;
+                if (h != null) _quietOriginal = h.Original;
+                if (h == null || !h.IsEnabled || _quietOriginal == null)
+                {
+                    _quietNote = "NOT used: the hook could not be created";
+                    try { h?.Disable(); } catch { }
+                    _quietOriginal = null;
+                    return;
+                }
+                _quietReady = true;
+                _quietNote = $"usable (hook on exe+0x{RvaQueuePopup:X}; only while on with a multiplier above 10 written by this plugin)";
+            }
+            catch (Exception e)
+            {
+                _quietNote = "NOT used: " + e.Message;
+                _quietReady = false;
+                if (_quietOriginal == null) try { _quietHook?.Disable(); } catch { }
+            }
+        }
+
+        // game thread (the GUI event queue); never throws into the game
+        private void OnQueuePopup(nint screen, nint item)
+        {
+            try
+            {
+                if (_quietOn && _config?.Enabled == true && item != 0 && *(int*)(item + 0x10) == 6 && Environment.TickCount64 - System.Threading.Volatile.Read(ref _quietStamp) < 1500)
+                {
+                    System.Threading.Interlocked.Increment(ref _quietSkipped);
+                    return;
+                }
+            }
+            catch { }
+            var o = _quietOriginal;
+            if (o == null)
+            {
+                if (_quietTimedOut) return; // only a pop-up is lost: the item was given before
+                // the hook can fire before Hook.Create has returned; wait for the original (never expected to take long)
+                var sw = Stopwatch.StartNew();
+                while ((o = _quietOriginal) == null && sw.ElapsedMilliseconds < 1000) System.Threading.Thread.Sleep(1);
+                if (o == null) { _quietTimedOut = true; return; }
+            }
+            o(screen, item);
+        }
+
+        // ---------- FuelMultiplier (1.2.0) ----------
+        // When the table may change (both ways, write and set back): only where the game has not yet checked the fuel for
+        // the next round and no jackpot is pending: the states 4, 5, 10 and 11 (each checks the fuel and moves to 6 within
+        // ONE game update, so a state seen here has not done that yet), 10 and 11 only while cs+0x4A0 == 0 (no jackpot
+        // pending: the jackpot reads m when it starts and at every draw), and outside the rounds (0..3, 13, 14, or sFacility
+        // 0). Never in 6 (the fuel was checked, StartRound has not paid yet), 7..9 (the round was paid with the old value;
+        // its jackpot would draw with the new one, and the item log check of OpenRound counted the old one) or 12. So the
+        // fuel check, the payment, the lanes and any jackpot of a round always see the same value.
+        private readonly object _multLock = new();   // OnUnload may run on another thread
+        private bool _unloaded;
+        private bool _multWaitNoted;     // one log line per wait for a state where the table may change
+        private int _slotMultIdx = -1;   // slot+0x26A548 (1: the game's x10 fuel choice), read every frame while on
+        private int _multWant = GameMult;
+        private double _multWantSince;   // FuelMultiplier is written once it has stayed the same for 0.3 s (a dragged slider)
+
+        private static bool MultMayChange(uint st, byte jackpotPending) =>
+            st <= 5 || st == 13 || st == 14 || ((st == 10 || st == 11) && jackpotPending == 0);
+
+        // OnUnload may run on a thread-pool thread (hot reload) while the game updates: there only the states where no
+        // fuel check can follow within the same game update (outside the rounds)
+        private static bool MultQuiet(uint st) => st <= 3 || st == 13 || st == 14;
+
+        // The Steamworks screen's list of the jackpot items (exe+0x57CE20 -> 0x57CF00) adds up to m items of rank 6 and m
+        // of rank 4 that are not listed yet into 36 slots (panel+0xB68, 0x18 bytes each, the count at panel+0xEC8) with no
+        // size check; the game's 10 stays below (20). So above 18 the multiplier is used only when no reward table has more
+        // than 36 different ids of rank 4 and 6 (counted once, from the first frame in the Steamworks); else at most 18.
+        private int _multCap;            // 0: not counted yet
+        private int MultCap()
+        {
+            if (_multCap > 0) return _multCap;
+            string why = null;
+            int most = 0;
+            if (!_tablesOk) why = "the reward tables are not readable";
+            else
+            {
+                for (int t = 0; t < 6 && why == null; t++)
+                {
+                    var ids = PanelIds(t, out var note);
+                    if (ids == null) why = note;
+                    else most = Math.Max(most, ids.Count);
+                }
+            }
+            if (why == null && most <= 36) { _multCap = MultMax; Write($"FuelMultiplier: up to {MultMax} (the reward tables have at most {most} different ids of rank 4 and 6; the screen's list holds 36)"); }
+            else
+            {
+                _multCap = 18;
+                Write($"FuelMultiplier: at most 18 in this session ({why ?? $"a reward table has {most} different ids of rank 4 and 6, more than the 36 slots of the screen's list"})");
+            }
+            return _multCap;
+        }
+
+        // the different ids of rank 4 and 6 in reward table t; empty when the table pointer is 0; null when not readable
+        private HashSet<int> PanelIds(int t, out string note)
+        {
+            note = null;
+            var ids = new HashSet<int>();
+            if (!TryRead(_exe + RvaTables + t * 8, out long tab)) { note = $"table {t} pointer not readable"; return null; }
+            if (tab == 0) return ids;
+            if (!Plausible(tab) || !TryRead(tab + 0xB8, out uint count) || !TryRead(tab + 0xC8, out long rows)) { note = $"table {t} not readable"; return null; }
+            if (count == 0) return ids;
+            if (count > 4096 || !Plausible(rows)) { note = $"table {t}: {count} rows at 0x{rows:X}"; return null; }
+            var ptrs = new byte[count * 8];
+            if (!TryReadBytes(rows, ptrs, ptrs.Length)) { note = $"table {t} rows not readable"; return null; }
+            var row = new byte[8];
+            for (int i = 0; i < count; i++)
+            {
+                long r = BitConverter.ToInt64(ptrs, i * 8);
+                if (r == 0) continue;
+                if (!Plausible(r) || !TryReadBytes(r + 8, row, 8)) { note = $"table {t} row {i} not readable"; return null; }
+                int rank = BitConverter.ToInt32(row, 0), id = BitConverter.ToInt32(row, 4);
+                if (rank == 4 || rank == 6) ids.Add(id);
+            }
+            return ids;
+        }
+
+        // FuelMultiplier as used: above 18 only once MultCap allows it (counted in the Steamworks, in MultTick)
+        private int MultWant()
+        {
+            int w = _config?.FuelMultiplier ?? GameMult;
+            if (w <= 18) return w;
+            return _multCap > 0 ? Math.Min(w, _multCap) : w;
+        }
+
+        // the game's multiplier for the choice idx (slot+0x26A548), read from the table now: table[idx < 2 ? idx : 0];
+        // 0 when it cannot be read or is not 1..1000 (the callers then do not trust a fuel cost)
+        private uint LiveMult(int idx)
+        {
+            if (!_costOk) return 10u;
+            int i = idx < 2 ? idx : 0;
+            return TryRead(_exe + RvaFuelTable + i * 4, out uint v) && v >= 1 && v <= MultMax ? v : 0u;
+        }
+
+        // Tick (plugin on, a valid cSteamControl in this frame): write FuelMultiplier into the table's second entry
+        private void MultTick(long cs, uint st, double now)
+        {
+            if (TryGetSlot(out long slot, out _, out _) && TryRead(slot + OffMult, out byte mi)) _slotMultIdx = mi;
+            if (!_multOk) return;
+            if (_config.FuelMultiplier > 18) MultCap();
+            int want = MultWant();
+            if (want != _multWant) { _multWant = want; _multWantSince = now; }
+            lock (_multLock)
+            {
+                if (_unloaded) return;
+                if (!TryRead(_exe + RvaFuelTable + 4, out int cur)) return;
+                _multLive = cur;
+                if (want == GameMult) return;   // set back in OnUpdate
+                if (_multWaitNoted)
+                {
+                    _multWaitNoted = false;
+                    Write($"FuelMultiplier: no longer set back (on again with FuelMultiplier {want})");
+                }
+                if (cur == want || now - _multWantSince < 0.3) return;
+                if (!MultMayChange(st, _blk[OffJackpot])) return;
+                if (cur != GameMult && cur != _multWritten)
+                {
+                    FastNote("mult:other", $"FuelMultiplier not written: the table's second entry is {cur}, not the game's {GameMult} nor a value this plugin wrote (another mod?)");
+                    return;
+                }
+                if (!TryWrite(_exe + RvaFuelTable + 4, want, out var err))
+                {
+                    _multOk = false;
+                    _multNote = "a write failed: " + err;
+                    Write($"FuelMultiplier: the write of the table exe+0x{RvaFuelTable + 4:X} failed ({err}); not used again in this session");
+                    if (cur == _multWritten && _multWritten != 0 && TryWrite(_exe + RvaFuelTable + 4, GameMult, out _)) { _multWritten = 0; _multLive = GameMult; }
+                    return;
+                }
+                _multWritten = want;
+                _multLive = want;
+                Write($"MULT written: the fuel multiplier table exe+0x{RvaFuelTable:X} {{1, {cur}}} -> {{1, {want}}} (state {st}, {StateName(st)}; " +
+                      $"the game's x10 fuel choice {(_slotMultIdx == 1 ? "is" : _slotMultIdx < 0 ? "is not known to be" : "is NOT")} selected): " +
+                      $"the next round {10 * want} fuel and x{want} items, a jackpot {2 * want + 8} draws");
+            }
+        }
+
+        // set the table's second entry back to the game's 10, only where MultMayChange allows it (else tried again in the
+        // next frame from OnUpdate) and only when it still holds the value this plugin wrote. unload: the last chance.
+        private void RestoreMult(string why, bool unload = false)
+        {
+            lock (_multLock)
+            {
+                if (unload) _unloaded = true;
+                if (_multWritten == 0) return;
+                if (!TryRead(_exe + RvaFuelTable + 4, out int cur)) { WriteOnce("mult:read", $"FuelMultiplier not set back yet ({why}): the table is not readable"); return; }
+                if (cur != _multWritten)
+                {
+                    Write($"FuelMultiplier not set back ({why}): the table's second entry is {cur}, not {_multWritten} as written; left as it is");
+                    _multWritten = 0;
+                    _multLive = cur;
+                    _multWaitNoted = false;
+                    return;
+                }
+                string wait = null;
+                if (!TryRead(_exe + RvaFacility, out long fac)) wait = "sFacility is not readable";
+                else if (fac != 0)
+                {
+                    if (!Plausible(fac) || !TryRead(fac + CsOffset, out long vt) || vt != _exe + RvaSteamVtbl
+                        || !TryRead(fac + CsOffset + OffState, out uint st) || !TryRead(fac + CsOffset + OffJackpot, out byte jp))
+                        wait = "the Steamworks object is not readable";
+                    else if (unload ? !MultQuiet(st) : !MultMayChange(st, jp))
+                        wait = $"state {st} ({StateName(st)}{(jp != 0 ? ", a jackpot pending" : "")}): the round in play keeps the multiplier it was paid with";
+                }
+                if (wait != null)
+                {
+                    if (unload)
+                        Write($"FuelMultiplier NOT set back ({why}): {wait}. The table stays {{1, {cur}}} until this plugin is loaded again " +
+                              "(it then sets it back) or the game is closed (the table is not save data)");
+                    else if (!_multWaitNoted) { _multWaitNoted = true; Write($"FuelMultiplier set back later ({why}): {wait}"); }
+                    return;
+                }
+                if (!TryWrite(_exe + RvaFuelTable + 4, GameMult, out var err))
+                {
+                    Write($"FuelMultiplier: the write back to {GameMult} failed ({why}): {err}; not used again in this session");
+                    _multOk = false;
+                    _multNote = "a write failed: " + err;
+                    _multWritten = 0;
+                    _multWaitNoted = false;
+                    return;
+                }
+                Write($"MULT set back ({why}): the fuel multiplier table {{1, {cur}}} -> {{1, {GameMult}}}");
+                _multWritten = 0;
+                _multLive = GameMult;
+                _multWaitNoted = false;
             }
         }
 
@@ -3119,7 +3507,7 @@ namespace SteamAutoPress
             float w = BF32(OffDrawWait), d = c.FastDrawSeconds;
             int left = BI32(OffJpLeft);
             if (left <= 0) { _holdSince = 0; return; }
-            if (!(w <= 0.4f) || left > 1000)
+            if (!(w <= 0.4f) || left > 2 * MultMax + 8)   // 1.2.0: up to 2008 draws (FuelMultiplier 1000)
             {
                 FastNote("draws", $"  FAST jackpot draws not used: cs+0x494 is {w} s (the game writes 0.4), draws left {left}");
                 _holdSince = 0;

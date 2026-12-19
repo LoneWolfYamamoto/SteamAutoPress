@@ -1,6 +1,6 @@
-# Steamworks Auto Press (SteamAutoPress) 1.1.2
+# Steamworks Auto Press (SteamAutoPress) 1.2.1
 
-Plays the Steamworks minigame in Seliana for you: it presses the right key in every round, skips the jackpot movie and starts the next run. Its fast mode plays about ten times as fast as pressing by hand, about 525 rounds a minute on average on the author's PC.
+Plays the Steamworks in Seliana for you. It presses the right key in every round, skips the jackpot movie and starts the next run. Its fast mode plays about ten times as fast as pressing by hand. The fuel multiplier can be changed too (default 10x, from 1x to 1000x).
 
 ## What it does
 
@@ -8,8 +8,9 @@ Plays the Steamworks minigame in Seliana for you.
 
 - It gives the game the right key at each step, so every round gets 3 hits.
 - It skips the jackpot movie (`SkipResults`) and, if there is enough fuel, starts the next run of rounds after a jackpot (`AutoRestart`).
-- The fast mode (on by default) shortens the game's waits and plays about ten times as fast as pressing by hand. On the author's PC (about 110 to 130 frames a second) it averaged about 525 rounds a minute and used about 156,500 stored fuel in about 4 minutes, until too little was left for another round; by hand that would take over 40 minutes. A normal round takes about 9 frames, so the pace depends on your frame rate.
-- A round costs and gives the same as by hand, and the game gives every reward itself. The mod does not change rewards, fuel or save data.
+- The fast mode (on by default) shortens the game's waits and plays about ten times as fast as pressing by hand. In a test on the author's PC (about 110 to 130 frames a second) it played 2246 rounds in about 4 minutes 17 seconds, about 525 rounds a minute on average. In that test it used about 156,500 stored fuel, until too little was left for another round. By hand, the same amount would take over 40 minutes. A normal round takes about 9 frames, so the pace depends on your frame rate.
+- With the fuel multiplier at its default (10x), a round costs and gives the same as by hand. The game always gives the rewards itself; the mod never writes rewards, fuel or save data (with another multiplier it changes only the game's multiplier table).
+- Fuel multiplier (`FuelMultiplier`, default 10x, from 1x to 1000x): with the game's x10 fuel chosen, rounds are played at this multiplier instead of 10x. The fuel of a round and the item counts of a normal round grow by this multiplier, and a jackpot gets more draws (2 x this + 8). On the author's PC a 1000x jackpot (2008 draws) took about 8 seconds.
 
 ## Requirements
 
@@ -49,14 +50,16 @@ Plays the Steamworks minigame in Seliana for you.
 | `FastWaits` | `true` | Shorten the game's six waits around the keys. While they are short, rounds you press by hand are faster too. |
 | `FastWaitSeconds` | `0` | Length of those waits in seconds, `0` to `0.25` (values outside are clamped). No wait gets longer than the game's own. |
 | `FastJackpot` | `true` | No 1 s wait before a jackpot or a bonus-time change, jackpot draws every `FastDrawSeconds`, the jackpot movie skipped at once, a short wait before the restart. |
-| `FastDrawSeconds` | `0.05` | Time between two jackpot draws in seconds, `0` to `0.4` (values outside are clamped; the game's is 0.4). `0` means one draw per frame. |
+| `FastDrawSeconds` | `0` | Time between two jackpot draws in seconds, `0` to `0.4` (values outside are clamped; the game's is 0.4). `0` means one draw per frame. |
 | `FastEvents` | `true` | Do not wait for the hunter's action at a bonus-time change, nor for the 3 s notices. |
 | `FastResult` | `true` | End the three short result animations at once. |
 | `RewardPopupLimit` | `1` | Guard against a game crash: the key that ends a round (and, with `FastWaits` or `FastJackpot`, the next jackpot draw) waits while more than this many rewards wait for a pop-up. `0` to `8` (values outside are clamped). Larger values do not make it faster. |
 | `FastPopups` | `true` | Show a new reward pop-up for `PopupSeconds` instead of 10 s (jackpot items: half of it instead of 5 s), only while `FastWaits` or `FastJackpot` is in use. The item names flash by and can hardly be read; the items still go into your box. With `false` you can read them, but the rounds come in bursts with pauses of about 3 s. |
 | `PopupSeconds` | `0.5` | How long a new reward pop-up is shown with `FastPopups`, in seconds, `0.25` to `10` (values outside are clamped). Larger values are easier to read but can make the rounds slower. |
 | `FastTalk` | `true` | Keep giving the keys during the short camera (about 2.5 s) at the start of a bonus time, while that camera is the only reason the screen takes no key. The key that ends a round that could reach a jackpot still waits for the camera to end. |
-| `EvenRounds` | `false` | With `FastWaits` on and `FastPopups` off: give the key that ends a round at an even pace instead of bursts and pauses, at about the same speed. With `FastPopups` and the default `PopupSeconds` it has no effect; with a larger `PopupSeconds` it spaces the rounds out too. |
+| `EvenRounds` | `false` | With `FastWaits` in use: give the key that ends a round at an even pace instead of bursts and pauses, at about the same speed. With `FastPopups` and the default `PopupSeconds` it has no effect; with a larger `PopupSeconds` it spaces the rounds out too. |
+| `FuelMultiplier` | `10` | With the game's x10 fuel chosen, the multiplier used instead of 10 while the mod is on, `1` to `1000` (values outside are clamped). Fuel per round is 10 x this; the items of a round and the jackpot draws (2 x this + 8) grow with it. Set back to 10 when the mod turns off or leaves the Steamworks. Above 18, depending on the Steamworks rewards (more than 36 different jackpot items in a reward table), it is held at 18 for the session; the status text says so. |
+| `QuietRankSixDraws` | `true` | With a multiplier above 10 written by the mod, the jackpot's King Armor Sphere draws show no pop-up and play no sound, so the jackpot ends faster. The items are given as usual. |
 
 ## Multiplayer
 
@@ -65,7 +68,8 @@ Plays the Steamworks minigame in Seliana for you.
 
 ## Known issues
 
-- **Fuel.** When the natural fuel is short it also uses your stored fuel, and it goes on while there is fuel for a round. With the fast mode the fuel goes about ten times as fast as by hand. The game takes the fuel of the next round right after each result, so when you turn the mod off or it stops, that round's fuel is not given back. Cancel that round at its first key to get it back.
+- **Fuel.** When the natural fuel is short it also uses your stored fuel, and it goes on while there is fuel for a round. With the fast mode the fuel goes about ten times as fast as by hand. With a higher `FuelMultiplier` a round uses that much more fuel (10,000 a round at 1000x). The game takes the fuel of the next round right after each result, so when you turn the mod off or it stops, that round's fuel is not given back. Cancel that round at its first key to get it back.
+- Items beyond 9999 in your item box are turned into money by the game at their sell price, as with the game's own x10.
 - It stops before the list of items received in one visit (room for 44 different items) could overflow, because a 45th different item triggers a bug in the game. Leave the Steamworks and enter it again to clear the list and go on.
 - If, when it stops, the status text warns that starting the next run may crash the game, do not start the next run.
 - With the fast mode, the screen's animations and sounds follow each other very fast.
@@ -73,6 +77,7 @@ Plays the Steamworks minigame in Seliana for you.
 ## Works well with
 
 - **MeldTicket40** (uses up to 40 melding tickets at once and receives the appraisal box results for you): together they cut down two repetitive jobs in the base, the Steamworks and melding.
+- **ModMenu** (an in-game menu opened with F5): switch it on or off during play, and switch the fast play with one tick box: it sets skipping the jackpot movie (`SkipResults`) and the six parts of the fast mode (`FastWaits` and the others) together. Like `Ctrl+End`, the on/off switch lasts for the current session only. The fuel multiplier can be changed with a slider too; the slider value is not remembered, and each game start begins with `FuelMultiplier` in the settings file.
 
 ## Compatibility
 
@@ -110,7 +115,7 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 
 **蒸気機関管理所の自動プレイと高速化**
 
-セリエナの蒸気機関管理所を自動でプレイします。毎回正しいキーを入力し、大当たりの動画を飛ばして次の回を始めます。高速モードでは手で押すときの約 10 倍の速さで回り、作者の PC では 1 分に平均約 525 回でした。
+セリエナの蒸気機関管理所を自動でプレイします。毎回正しいキーを入力し、大当たりの動画を飛ばして次の回を始めます。高速モードでは手で押すときの約 10 倍の速さで回ります。燃料の倍率も変えられます（初期値 10 倍、1〜1000 倍で変更可）。
 
 ### 概要
 
@@ -119,7 +124,8 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 - 毎回正しいキーを入力するので、どの回も 3 つすべて当たります。
 - 大当たりの動画をスキップし、燃料が足りていれば次の回を自動で始めます。
 - 高速モード（初期値オン）では、ゲームの待ち時間を短くして、手で押すときの約 10 倍の速さで回します。作者の PC（毎秒約 110〜130 フレーム）で試したときは、約 4 分 17 秒で 2246 回、1 分に平均約 525 回でした。このとき備蓄燃料 約 156,500 を、1 回分に足りなくなるまで使っています。同じ量を手で押せば 40 分あまりかかる計算です。ふつうの 1 回は約 9 フレームで終わるので、速さはフレームレートで変わります。
-- 1 回の燃料と報酬は手で押すときと同じで、報酬はゲームが渡します。MOD は報酬・燃料・セーブデータを書き換えません。
+- 燃料の倍率が初期値（10 倍）のときは、1 回の燃料と報酬は手で押すときと同じです。報酬はいつもゲームが渡し、MOD は報酬・燃料・セーブデータそのものは書き換えません（倍率を変えたときに書き換えるのは、ゲームの倍率の表だけです）。
+- 燃料の倍率（初期値 10 倍、1〜1000 倍で変更可）：ゲームで燃料 10 倍を選んでいるとき、10 倍の代わりにこの倍率で回します。1 回の燃料と、ふつうの回の品の数が、この倍率で増えます。大当たりは抽選の回数が増えます（2 × 倍率 + 8 回）。1000 倍の大当たり（2008 回の抽選）は、作者の PC では約 8 秒で終わりました。
 
 ### 使い方
 
@@ -136,6 +142,9 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 - `Language`（初期値 `"en"`）：`"ja"` にすると状態表示が日本語になります。
 - `FastWaits`、`FastJackpot`、`FastEvents`、`FastResult`、`FastPopups`、`FastTalk`（どれも初期値 `true`）：高速モードの各部分です。6 つとも `false` にすると、高速モードなしで押します。
 - `FastPopups`（初期値 `true`）：アイテム通知を短く表示するので、品名はほとんど読めません（アイテムはいつもどおりボックスに入ります）。`false` にすると品名が読めますが、回がまとめて進んでは約 3 秒止まるようになります。
+- `FuelMultiplier`（初期値 `10`）：ゲームで燃料 10 倍を選んでいるとき、10 の代わりに使う倍率です。1〜1000 で決めます。1 回の燃料は 10 × この数です。MOD がオンの間だけ使い、オフにすると 10 に戻ります。19 以上は、蒸気機関の報酬の内容によっては、その起動の間 18 までになります（状態表示に出ます）。
+- `QuietRankSixDraws`（初期値 `true`）：倍率が 10 より大きいとき、大当たりの王鎧玉のアイテム通知と音を出さず、大当たりを速く終えます。アイテムはいつもどおりボックスに入ります。
+- `FastDrawSeconds`（初期値 `0`）：大当たりの抽選の間の待ち（秒）です。0〜0.4 の範囲で指定します。`0` は 1 フレームに 1 回の抽選です（ゲームは 0.4）。
 
 全設定は上の英語の Settings の表にあります。
 
@@ -146,7 +155,8 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 
 ### 注意点
 
-- 燃料：自然発生燃料が足りないと備蓄燃料も使い、燃料が 1 回分ある間は続けます。高速モードでは手で押すときの約 10 倍の速さで減ります。ゲームは結果のあとすぐ次の回の燃料を取るので、オフにしたときや MOD が止まったときも、その回の燃料は戻りません。その回を最初のキーのところで取り消すと戻ります。
+- 燃料：自然発生燃料が足りないと備蓄燃料も使い、燃料が 1 回分ある間は続けます。高速モードでは手で押すときの約 10 倍の速さで減ります。ゲームは結果のあとすぐ次の回の燃料を取るので、オフにしたときや MOD が止まったときも、その回の燃料は戻りません。その回を最初のキーのところで取り消すと戻ります。燃料の倍率を上げると、1 回に使う燃料も同じ倍率で増えます（1000 倍なら 1 回 10,000）。
+- アイテムボックスで 9999 個を超えた分は、ゲームが売値でお金に換えます（燃料 10 倍のときと同じです）。
 - 入手アイテムの一覧（1 回の滞在で 44 種類まで）があふれそうになると止まります。45 種類目でゲームの不具合が起きるためです。蒸気機関を出て入り直すと一覧が空になり、続けられます。
 - 止まったときに、ゲームが落ちるおそれがあるという警告が出た場合は、次の回を始めないでください。
 - 高速モードでは画面の動きと音がとても速く続きます。
@@ -154,6 +164,7 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 ### おすすめの組み合わせ
 
 - MeldTicket40（錬金チケットを最大 40 枚まとめて使い、鑑定BOX の受け取りも自動で行う MOD）：蒸気機関と錬金という、拠点での繰り返し作業をどちらも減らせます。
+- ModMenu（F5 で開く MOD 切り替えメニュー）：ゲームの途中で、オン/オフと、速く回す設定を切り替えられます。速く回す設定は 1 つのチェックで、大当たりの動画を飛ばす設定（`SkipResults`）と、高速モードの 6 つの部分（`FastWaits` など）をまとめて切り替えます。オン/オフは `Ctrl+End` と同じく、その起動の間だけです。燃料の倍率もバーで変えられます。バーの値は覚えず、起動のたびに設定ファイルの値から始まります。
 
 ### 他の MOD との併用
 
