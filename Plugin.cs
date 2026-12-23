@@ -1,4 +1,4 @@
-// SteamAutoPress 1.2.1 (SharpPluginLoader 2.0.0, Monster Hunter World: Iceborne 15.23, build 421810).
+// SteamAutoPress 1.2.2 (SharpPluginLoader 2.0.0, Monster Hunter World: Iceborne 15.23, build 421810).
 //
 // 1.2.0, FuelMultiplier (10 by default = the game as it is): the game's "x10 fuel" choice (save slot byte slot+0x26A548
 // = 1) reads its multiplier from the table exe+0x3E96978 = {1, 10} (int32 x 2, in .data, not save data). Six functions
@@ -32,6 +32,8 @@
 //   the table holds a multiplier above 10 that this plugin wrote. The items are given before (in +0x6661B0); only the pop-up and its sound are left out. With FastJackpot and
 //   FastDrawSeconds 0 that is one draw a frame: about 8 s at 135 frames a second (else the game's 0.4 s or
 //   FastDrawSeconds between draws, without the pop-ups). The hook is set up at load only when the start bytes are as expected.
+// 1.2.2: the setting that stopped the plugin while other hunters were there is gone: it runs the same with or without
+//   them. An old SteamAutoPress.json that still has its key is read as before; the key is ignored.
 //
 // Plays the Steamworks minigame from inside the game: it gives the game the right key for each step of a round, skips
 // the jackpot movie and starts the next run of rounds after a jackpot. The idea comes from AutoSteamApp ("Automatic
@@ -55,7 +57,6 @@
 // Fast mode (1.1.0). Four parts, each with its own setting (all on by default) and its own start check: a part whose
 // check fails is not used (logged once) and pressing still works. A part writes only while the plugin is on, only after
 // its check passed and the values it changes are what the game itself puts there, and never while [sFacility] is 0.
-// With SoloOnly, a part writes only while the player is solo (see SoloOnly below).
 // None of them changes what a round costs or gives: the fuel, the rewards, the gauge, the jackpot, the bonus time and
 // every random draw stay in the game's own code. They only shorten how long the game waits.
 //   1. FastWaits: the six wait times that the constructor of cSteamControl writes and that the game copies into the input
@@ -186,10 +187,6 @@
 //     shut only by the hunter's camera, see 1.1.2);
 //   - the round was started with nothing pressed and every key pressed in it so far was pressed by this plugin (a key
 //     pressed by hand leaves the round to the player); the last write was taken by the game (cs+0x483 back to 0xFF);
-//   - SoloOnly (off by default): no other hunter in sPlayer's 24 slots and at most 1 member in the quest network session (checked at the
-//     first key of a round, before every key write, before the jackpot movie skip, before a restart and before every
-//     fast mode write: FastWaits writes only while solo, checked every 0.5 s, and sets its waits back when not solo; the
-//     other fast parts stop the plugin, as the movie skip does);
 //   - the GUI event queue holds at most 32 events;
 //   - the item log check: entries + (1 if the reward lane's id is new) + (new jackpot ids) <= 44. The new jackpot ids are 0
 //     when the round cannot reach a jackpot (gauge + gain < threshold, worked out as the payout does), else the rank 4..6
@@ -200,11 +197,9 @@
 // It turns itself off (Enabled = false in memory) until switched on again, and logs why:
 //   - after a round has been seen since it was switched on: sFacility is 0, the state is 0..3 or 13..14 (leaving), or the
 //     state is 5 (the run of rounds ended) and AutoRestart does not apply (not after a jackpot of a round this plugin
-//     pressed, AutoRestart off, out of fuel, gauge not 0, not solo, the item log check, or the restart not taken
+//     pressed, AutoRestart off, out of fuel, gauge not 0, the item log check, or the restart not taken
 //     within 1 s);
-//   - when the player is not solo (SoloOnly: at the first key, before a key write, before the jackpot movie skip,
-//     before a restart, before a FastResult, FastJackpot or FastEvents write), when the item log check fails, when a read
-//     fails during a run, when a write fails or is not taken in 10 s.
+//   - when the item log check fails, when a read fails during a run, when a write fails or is not taken in 10 s.
 // Like pressing by hand, it uses whatever fuel the game takes for a round: natural fuel first, then stored fuel.
 // Switching: ToggleKey (Ctrl+End; only while the game window is in front). The optional menu mod (ModMenu) switches the
 // public bool Enabled of the private field _config through the private SetEnabled(bool, string) and reads the private
@@ -225,7 +220,6 @@ using System.Text;
 using ImGuiNET;
 using SharpPluginLoader.Core;
 using SharpPluginLoader.Core.Configuration;
-using SharpPluginLoader.Core.Entities;
 using SharpPluginLoader.Core.Memory;
 
 namespace SteamAutoPress
@@ -239,9 +233,6 @@ namespace SteamAutoPress
         // "Ctrl+End" by default. A key name (End, Home, Insert, Delete, PageUp, PageDown, Pause, ScrollLock, PrintScreen,
         // Apps, F1-F12, NumPad0-9, a letter or digit), optionally with Ctrl+ / Shift+ / Alt+ in front. "" = no key.
         public string ToggleKey { get; set; } = "Ctrl+End";
-        // true = only when no other hunter is in the stage and the quest session has at most 1 member (the keys, the jackpot
-        // movie skip, the restart and every fast mode write). false (the default) = no such check.
-        public bool SoloOnly { get; set; } = false;
         // Skip the jackpot movie the way the skip key does, after a round this plugin pressed.
         public bool SkipResults { get; set; } = true;
         // After a jackpot ended the run of rounds, start the next run the way the start key does.
@@ -321,7 +312,7 @@ namespace SteamAutoPress
     {
         public string Name => "SteamAutoPress";
         public string Author => "LoneWolfYamamoto";
-        private const string Ver = "1.2.1";
+        private const string Ver = "1.2.2";
         private const uint Build421810 = 0x66D13CB6;
 
         // ---------- game addresses (RVA, build 421810) ----------
@@ -922,6 +913,7 @@ namespace SteamAutoPress
 
         public void OnLoad()
         {
+            EmbeddedModMenu.EmbeddedMenu.Attach(this);
             try
             {
                 bool readOk = true;
@@ -953,7 +945,7 @@ namespace SteamAutoPress
                 }
                 _lastEnabled = _config.Enabled;
                 if (_config.Enabled) ResetRun();
-                var msg = $"loaded {Ver}: enabled={_config.Enabled}, toggle key={_config.ToggleKey} ({_toggle}), solo only={_config.SoloOnly}, " +
+                var msg = $"loaded {Ver}: enabled={_config.Enabled}, toggle key={_config.ToggleKey} ({_toggle}), " +
                           $"skip results={_config.SkipResults}, auto restart={_config.AutoRestart}, " +
                           $"show status={_config.ShowStatus}, language={_config.Language}, exe=0x{_exe:X}, " +
                           $"{(_ready ? "key sites as expected: may write" : "NOT usable: " + _notReady)}, " +
@@ -1325,6 +1317,7 @@ namespace SteamAutoPress
 
         public void OnUnload()
         {
+            EmbeddedModMenu.EmbeddedMenu.Detach();
             try
             {
                 _quietOn = false;
@@ -1436,7 +1429,7 @@ namespace SteamAutoPress
             if (on)
             {
                 ResetRun();
-                Write($"ON by {by} (solo only={c.SoloOnly}, " +
+                Write($"ON by {by} (" +
                       $"skip results={c.SkipResults}{(c.SkipResults && !_skipOk ? " but not usable" : "")}, " +
                       $"auto restart={c.AutoRestart}{(c.AutoRestart && !_restartOk ? " but not usable" : "")}; fast mode: {FastText()}); presses start at the first key of the next round");
             }
@@ -1546,11 +1539,7 @@ namespace SteamAutoPress
             _queueMaxPace = _queueMaxJp = -1;
             _popupMaxPace = _popupMaxJp = -1;
             _screenLogged = 0;
-            _fwSoloAt = -100;
-            _fwSoloWhy = null;
             // 1.1.2
-            _fpSoloAt = -100;
-            _fpSoloWhy = null;
             _evenTokens = 2;
             _evenAt = 0;
             _bonusStartAt = -1;
@@ -1678,6 +1667,7 @@ namespace SteamAutoPress
 
         public void OnImGuiFreeRender()
         {
+            EmbeddedModMenu.EmbeddedMenu.Draw();
             var s = _overlay;
             if (s == null) return;
             bool begun = false;
@@ -1705,6 +1695,7 @@ namespace SteamAutoPress
 
         public void OnUpdate(float deltaTime)
         {
+            EmbeddedModMenu.EmbeddedMenu.Update();
             try
             {
                 var c = _config;
@@ -2018,7 +2009,7 @@ namespace SteamAutoPress
             byte buf = _blk[OffBuffer];
             _logShown = (int)Math.Clamp(LogCount(), -1, 999);
             if (!PopupTick(cs, st)) return;   // 1.1.1: the reward pop-ups; false: the screen's data is not as expected and the plugin stopped
-            FastWaitsTick(cs, st, now);
+            FastWaitsTick(cs, st);
             FastPopupsTick(st, now);          // 1.1.2
             MultTick(cs, st, now);            // 1.2.0
 
@@ -2160,11 +2151,6 @@ namespace SteamAutoPress
             if (step == 2 && PopupBlocker() is string pb) { PopupWait($"round {_roundNo} step 2: the key that ends the round waits, {pb}"); return; }
             // 1.1.2: the key that ends the round, spread out evenly (EvenRounds)
             if (step == 2 && EvenBlocker(now) is string evb) { EvenWait($"round {_roundNo} step 2: the key that ends the round waits, {evb}"); return; }
-            if (_config.SoloOnly)
-            {
-                var why = SoloBlocker();
-                if (why != null) { Stop("solo only: " + why, T("一人のときだけ動きます", "only works when you are alone (SoloOnly)")); return; }
-            }
             if (!TryWrite(cs + OffBuffer, k, out var err)) { Stop("write failed: " + err, T("書き込みに失敗しました", "a memory write failed")); return; }
             _pending = new Pending { Round = _roundNo, Step = step, Key = k, At = now };
             if (step == 2 && _evenAt > 0) _evenTokens = Math.Max(0.0, _evenTokens - 1);   // EvenRounds (only while it is in use)
@@ -2218,11 +2204,6 @@ namespace SteamAutoPress
             if (takesFuel)
             {
                 if (natural + stored < cost) { Stop($"out of fuel: natural {natural} + stored {stored} < cost {cost}", T("燃料がなくなりました", "out of fuel")); return; }
-            }
-            if (c.SoloOnly)
-            {
-                var why = SoloBlocker();
-                if (why != null) { Stop("solo only: " + why, T("一人のときだけ動きます", "only works when you are alone (SoloOnly)")); return; }
             }
             // the gauge is 0 here: the first round after the restart reaches a jackpot only when its gain alone reaches the
             // threshold (its cs+0x4A9 is not known yet: the larger gain is used). OpenRound checks that round again.
@@ -2319,8 +2300,6 @@ namespace SteamAutoPress
             if ((frame < 0 || total < 11) && movieNew) { SkipWait("the movie's frame or frame count is not ready yet"); return; }
             if (frame < 0 || total < 11 || (uint)frame > (uint)(last - 10))
             { _skipDone = true; Write($"  jackpot movie not skipped: frame {frame} of {total} (the game ignores the skip key in the last 10 frames)"); return; }
-            // SoloOnly again: a hunter may have joined since the round's last key write
-            if (c.SoloOnly && SoloBlocker() is string why) { Stop("solo only: " + why + " (before the jackpot movie skip)", T("一人のときだけ動きます", "only works when you are alone (SoloOnly)")); return; }
 
             // the skip, as the skip key does it: the fade-out (0.15 s) and the flag; the flag first so that a failed write
             // leaves no fade behind. When the fade is done the game sets the movie to its last frame and ends it.
@@ -2394,11 +2373,6 @@ namespace SteamAutoPress
 
             bool perm = a0 <= 2 && a1 <= 2 && a2 <= 2 && a0 != a1 && a1 != a2 && a0 != a2;
             if (!perm) { Stop($"the answer {a0}-{a1}-{a2} is not 0, 1, 2 in some order", T("思わぬ値がありました", "unexpected value in the game")); return; }
-            if (c.SoloOnly)
-            {
-                var why = SoloBlocker();
-                if (why != null) { Stop("solo only: " + why, T("一人のときだけ動きます", "only works when you are alone (SoloOnly)")); return; }
-            }
             if (!slotOk) { Stop("the save slot could not be read", T("セーブデータを読めませんでした", "could not read the save data")); return; }
             // the item log: a round pressed by this plugin has no miss, so its reward is lane rank 3 (bonus 1) or rank 2
             // its jackpot, only when gauge + gain reaches the threshold, adds up to 2 x mult + 8 draws of rank 4..6.
@@ -2463,8 +2437,6 @@ namespace SteamAutoPress
         private bool _fwAway;           // [sFacility] was 0 while the object was kept (its line is written once)
         private long _fwRefusedCs;      // an object whose waits were not the constructor's, and those values: not written
         private string _fwRefusedSig;
-        private double _fwSoloAt = -100; // SoloOnly: the time and the result of the last solo check of FastWaits
-        private string _fwSoloWhy;
 
         private string WaitsText()
         {
@@ -2481,22 +2453,11 @@ namespace SteamAutoPress
         }
 
         // in Tick, after the vtable check: write the six waits once per object while FastWaits is on and the minigame runs
-        private void FastWaitsTick(long cs, uint st, double now)
+        private void FastWaitsTick(long cs, uint st)
         {
             var c = _config;
             // switched off: set back in OnUpdate; states 0..3, 13, 14: set back in Tick
             if (!c.FastWaits || !_waitsOk || st < 4 || st > 12) return;
-            // SoloOnly: written only while solo (checked every 0.5 s); set back while another hunter is there
-            if (c.SoloOnly)
-            {
-                if (now - _fwSoloAt >= 0.5) { _fwSoloAt = now; _fwSoloWhy = SoloBlocker(); }
-                if (_fwSoloWhy != null)
-                {
-                    FastNote("waits:solo", $"FAST waits not used while not solo (SoloOnly): {_fwSoloWhy}");
-                    RestoreWaits("solo only: " + _fwSoloWhy);
-                    return;
-                }
-            }
             // 1.1.1: written only while the reward pop-up list is read in this frame (the key that ends a round and the jackpot
             // draws wait for it); set back while it is not
             if (!_popupReadable)
@@ -2905,16 +2866,10 @@ namespace SteamAutoPress
             FastNote("queue:" + part, s);
         }
 
-        // before a fast write after the round's last key: the GUI event queue has room (queue), and with SoloOnly the player
-        // is still solo (a hunter may have joined since the round's last key write: stop, as before the jackpot movie skip)
-        private bool FastMayWrite(string part, bool queue)
+        // before a fast write after the round's last key: the GUI event queue has room
+        private bool FastMayWrite(string part)
         {
-            if (queue && QueueBlocker() is string qb) { QueueWait(part, $"  FAST {part} waits: {qb}"); return false; }
-            if (_config.SoloOnly && SoloBlocker() is string why)
-            {
-                Stop($"solo only: {why} (before the fast {part} write)", T("一人のときだけ動きます", "only works when you are alone (SoloOnly)"));
-                return false;
-            }
+            if (QueueBlocker() is string qb) { QueueWait(part, $"  FAST {part} waits: {qb}"); return false; }
             return true;
         }
 
@@ -3057,8 +3012,7 @@ namespace SteamAutoPress
         private bool _fpAway;            // the screen was not in sMhGUI's GUI list when they were to be set back
         private double _fpAwayAt = -100;
         private long _fpRefused;         // a screen whose pop-ups were not as the game builds them: not written
-        private double _fpCheckAt = -100, _fpSoloAt = -100;
-        private string _fpSoloWhy;
+        private double _fpCheckAt = -100;
         private readonly double[] _fpFadeSince = Enumerable.Repeat(double.NaN, PopupCount).ToArray();   // NaN: the pop-up is not fading
         private readonly byte[] _fpBlk = new byte[PopupCount * PopupSize];
 
@@ -3077,16 +3031,6 @@ namespace SteamAutoPress
             var c = _config;
             if (!FastPopupsInUse()) { if (_fpScreen != 0) RestorePopups("FastPopups is not in use"); return; }
             if (st < 4 || st > 12 || !_popupReadable || _screen == 0) return;   // leaving: set back in Tick; not read in this frame: kept
-            if (c.SoloOnly)
-            {
-                if (now - _fpSoloAt >= 0.5) { _fpSoloAt = now; _fpSoloWhy = SoloBlocker(); }
-                if (_fpSoloWhy != null)
-                {
-                    FastNote("popups:solo", $"FAST popups not used while not solo (SoloOnly): {_fpSoloWhy}");
-                    RestorePopups("solo only: " + _fpSoloWhy);
-                    return;
-                }
-            }
             uint want = BitConverter.SingleToUInt32Bits(c.PopupSeconds), wantHigh = BitConverter.SingleToUInt32Bits(c.PopupSeconds * 0.5f);
             if (want == ShowBits && wantHigh == ShowHighBits) { FastNote("popups:same", $"FAST popups: PopupSeconds {c.PopupSeconds:0.###} is the game's own time, nothing to write"); return; }
             long screen = _screen;
@@ -3462,7 +3406,7 @@ namespace SteamAutoPress
                 if (!(len > 0f && len <= 1f) || !(t >= 0f)) { FastNote("result:values", $"  FAST result not used: lane {k} has time {t} and length {len} (expected 0 < length <= 1 s)"); return; }
                 if (t < len) any = true;
             }
-            if (!any || !FastMayWrite("result", true)) return;
+            if (!any || !FastMayWrite("result")) return;
             var done = new StringBuilder();
             for (int k = 0; k < 3; k++)
             {
@@ -3484,7 +3428,7 @@ namespace SteamAutoPress
             float t = BF32(OffPhaseTimer);
             if (!(t > 0f)) return;
             if (!(t <= 1f)) { FastNote("p11", $"  FAST state 11 not used: cs+0x474 is {t} s, not 0 .. 1 s"); return; }
-            if (!FastMayWrite("state 11", true)) return;
+            if (!FastMayWrite("state 11")) return;
             if (!TryWrite(cs + OffPhaseTimer, 0f, out var err)) { Stop("fast state 11 write failed: " + err, T("書き込みに失敗しました", "a memory write failed")); return; }
             _run.Phase11++;
             _tot.Phase11++;
@@ -3539,14 +3483,13 @@ namespace SteamAutoPress
                     Write($"  HOLD jackpot: {_popupCount} rewards wait for a pop-up (more than {k}): the wait to the next draw is kept at the game's 0.4 s until at most {k} wait " +
                           $"(now {w:0.000} s, draws left {left})");
                 if (!(w < 0.4f)) return;   // already the game's 0.4 s: the game cannot draw in its next update
-                if (!FastMayWrite("jackpot hold", false)) return;
                 if (!TryWrite(cs + OffDrawWait, BitConverter.UInt32BitsToSingle(DrawWaitBits), out var herr))
                 { Stop("jackpot hold write failed: " + herr, T("書き込みに失敗しました", "a memory write failed")); return; }
                 return;
             }
             _holdSince = 0;
             if (!shorten || !(w > d)) return;
-            if (!FastMayWrite("jackpot draw", true)) return;
+            if (!FastMayWrite("jackpot draw")) return;
             if (!TryWrite(cs + OffDrawWait, d, out var err)) { Stop("fast jackpot write failed: " + err, T("書き込みに失敗しました", "a memory write failed")); return; }
             _jpDraws++;
             _run.Draws++;
@@ -3565,7 +3508,6 @@ namespace SteamAutoPress
             {
                 // the game ends these when the hunter's action calls exe+0x668700, which only writes cs+0x78C = 1
                 if (_blk[OffEventDone] == 1) return;
-                if (!FastMayWrite("event", false)) return;
                 if (!TryWrite(cs + OffEventDone, (byte)1, out var err)) { Stop("fast event write failed: " + err, T("書き込みに失敗しました", "a memory write failed")); return; }
                 _run.Events++;
                 _tot.Events++;
@@ -3576,42 +3518,12 @@ namespace SteamAutoPress
                 float t = BF32(OffEventTimer);
                 if (!(t > 0f)) return;
                 if (!(t <= 3f)) { FastNote("event:timer", $"  FAST event {ev} not ended: its timer cs+0x788 is {t} s, not 0 .. 3 s"); return; }
-                if (!FastMayWrite("event", false)) return;
                 if (!TryWrite(cs + OffEventTimer, 0f, out var err)) { Stop("fast event write failed: " + err, T("書き込みに失敗しました", "a memory write failed")); return; }
                 _run.Events++;
                 _tot.Events++;
                 Write($"  FAST event {ev}: its timer cs+0x788 {t:0.000} -> 0 s; queued {BitConverter.ToInt64(_blk, OffQueued)}");
             }
             else FastNote($"event:{ev}", $"  FAST event {ev} not ended: only the events 1 to 6 are known");
-        }
-
-        // ---------- solo check (the same check as SlingerAutoLoad, with every read required) ----------
-        private string SoloBlocker()
-        {
-            long pl;
-            try { pl = Player.MainPlayer?.Instance ?? 0; } catch { pl = 0; }
-            if (pl == 0) return "no main player";
-            if (!TryRead(_exe + RvaPlayerMgr, out long sp) || !Plausible(sp)) return "sPlayer not readable";
-            for (int i = 0; i < 24; i++)
-            {
-                if (!TryRead(sp + 0x58 + i * 0x740L, out long p)) return "the hunter slots are not readable";
-                if (p == 0 || p == pl) continue;
-                if (!Plausible(p) || !TryRead(p + 0xC, out byte f)) return $"hunter slot {i} is not readable";
-                if ((f & 0xE) != 0) return "another hunter in the stage";
-            }
-            if (!TryRead(_exe + RvaNet, out long net)) return "the network object is not readable";
-            if (net == 0) return null;
-            if (!Plausible(net) || !TryRead(net + 0x258, out long s0)) return "the network session is not readable";
-            if (s0 == 0) return null;
-            if (!Plausible(s0) || !TryRead(s0 + 0x10, out long db0)) return "the quest session is not readable";
-            if (db0 == 0) return null;
-            if (!Plausible(db0) || !TryRead(db0 + 0xBFF0, out byte on)) return "the quest session flag is not readable";
-            if ((on & 1) == 0) return null;
-            var flags = new byte[16 * 0x130];
-            if (!TryReadBytes(db0 + 0x66D0, flags, flags.Length)) return "the quest session members are not readable";
-            int members = 0;
-            for (int i = 0; i < 16; i++) if (flags[i * 0x130] != 0) members++;
-            return members > 1 ? $"{members} members in the quest session" : null;
         }
     }
 }

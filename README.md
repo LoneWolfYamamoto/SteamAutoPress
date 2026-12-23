@@ -1,4 +1,4 @@
-# Steamworks Auto Press (SteamAutoPress) 1.2.1
+# Steamworks Auto Press (SteamAutoPress) 1.2.2
 
 Plays the Steamworks in Seliana for you. It presses the right key in every round, skips the jackpot movie and starts the next run. Its fast mode plays about ten times as fast as pressing by hand. The fuel multiplier can be changed too (default 10x, from 1x to 1000x).
 
@@ -28,8 +28,9 @@ Plays the Steamworks minigame in Seliana for you.
 - At the Steamworks, press `Ctrl+End` (`ToggleKey`) to turn it on, and again to turn it off. It starts pressing at the first key of the next round. The key also works while the chat input is open.
 - By default it is off at every game start. While it is on, a small status text shows near the top left of the screen.
 - If you press a key yourself in a round, that round is left to you.
-- It turns itself off and shows why when you leave the Steamworks, when the fuel runs out, and in a few other cases (see "Known issues" and "Multiplayer"). Press `Ctrl+End` to go on.
+- It turns itself off and shows why when you leave the Steamworks, when the fuel runs out, and in a few other cases (see "Known issues"). Press `Ctrl+End` to go on.
 - When an event or a dialog appears after a result, it presses nothing; go on by hand.
+- `F5` opens the settings menu: switch it on or off during play, and switch the fast play with one tick box: it sets skipping the jackpot movie (`SkipResults`) and the six parts of the fast mode (`FastWaits` and the others) together. Like `Ctrl+End`, the on/off switch lasts for the current session only. The fuel multiplier can be changed with a slider too; the slider value is not remembered, and each game start begins with `FuelMultiplier` in the settings file.
 
 ## Settings
 
@@ -41,7 +42,6 @@ Plays the Steamworks minigame in Seliana for you.
 | `Version` | `"1"` | Config-format field, not the mod version. Leave it as it is. |
 | `Enabled` | `false` | `true`: on from every game start. `ToggleKey` switches it for the session only and does not save it. |
 | `ToggleKey` | `"Ctrl+End"` | Key that turns it on and off: `End`, `Home`, `Insert`, `Delete`, `PageUp`, `PageDown`, `Pause`, `ScrollLock`, `PrintScreen`, `Apps`, `F1` to `F12`, `NumPad0` to `NumPad9`, or a letter or digit, optionally with `Ctrl+`, `Shift+` or `Alt+` in front. `""` means no key. SharpPluginLoader writes the `+` as `\u002B` in the file; both forms work. |
-| `SoloOnly` | `false` | `true`: stop while another hunter is in your stage or quest (see "Multiplayer"). |
 | `SkipResults` | `true` | Skip the jackpot movie after a round the mod pressed. |
 | `AutoRestart` | `true` | Start the next run of rounds after a jackpot, if there is enough fuel. |
 | `WriteLog` | `false` | Write the mod's own log to `nativePC\plugins\CSharp\SteamAutoPress\logs\`. With `false` no log file or folder is created. |
@@ -61,10 +61,18 @@ Plays the Steamworks minigame in Seliana for you.
 | `FuelMultiplier` | `10` | With the game's x10 fuel chosen, the multiplier used instead of 10 while the mod is on, `1` to `1000` (values outside are clamped). Fuel per round is 10 x this; the items of a round and the jackpot draws (2 x this + 8) grow with it. Set back to 10 when the mod turns off or leaves the Steamworks. Above 18, depending on the Steamworks rewards (more than 36 different jackpot items in a reward table), it is held at 18 for the session; the status text says so. |
 | `QuietRankSixDraws` | `true` | With a multiplier above 10 written by the mod, the jackpot's King Armor Sphere draws show no pop-up and play no sound, so the jackpot ends faster. The items are given as usual. |
 
+## Settings menu (F5)
+
+- Press `F5` in the game to open the settings menu. It is built into this mod, so there is nothing else to download.
+- The menu lists all SharpPluginLoader mods you have installed. Most mods by LoneWolfYamamoto can be switched on and off and set up there while you play.
+- With several of these mods installed, there is still only one menu.
+- The menu starts in English and can be switched to Japanese. The language also applies to the settings screens of the mods. Its key (`MenuKey`), its language and the values you change are kept in `nativePC\plugins\CSharp\ModMenuSettings\ModMenuSettings.json`. Mods with a settings screen of their own keep their settings in their own json file.
+- A value you changed in the menu is used again at the next start, even if you edit the mod's config file. To change it, use the menu again, or delete `ModMenuSettings.json` while the game is closed.
+
 ## Multiplayer
 
 - The mod sends nothing over the network. The Steamworks rewards are only yours, and the fast mode changes only the timing of your own minigame and its screen.
-- By default it also runs with other hunters around. With `SoloOnly` set to `true`, it stops while another hunter is in your stage or more than one member is in the quest session. In Seliana other lobby members may not count as hunters in your stage, so it may not stop there.
+- It works the same way alone and with other hunters around.
 
 ## Known issues
 
@@ -77,7 +85,6 @@ Plays the Steamworks minigame in Seliana for you.
 ## Works well with
 
 - **MeldTicket40** (uses up to 40 melding tickets at once and receives the appraisal box results for you): together they cut down two repetitive jobs in the base, the Steamworks and melding.
-- **ModMenu** (an in-game menu opened with F5): switch it on or off during play, and switch the fast play with one tick box: it sets skipping the jackpot movie (`SkipResults`) and the six parts of the fast mode (`FastWaits` and the others) together. Like `Ctrl+End`, the on/off switch lasts for the current session only. The fuel multiplier can be changed with a slider too; the slider value is not remembered, and each game start begins with `FuelMultiplier` in the settings file.
 
 ## Compatibility
 
@@ -85,7 +92,7 @@ Plays the Steamworks minigame in Seliana for you.
 
 ## Uninstallation
 
-Close the game and delete the folder `nativePC\plugins\CSharp\SteamAutoPress`.
+Close the game and delete the folder `nativePC\plugins\CSharp\SteamAutoPress`. When you have removed all mods by LoneWolfYamamoto, you can delete the folder `ModMenuSettings` too.
 
 ## Disclaimer
 
@@ -134,6 +141,7 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 - 自分でキーを押した回は、その回だけ手を出しません。
 - 蒸気機関を出たときや燃料が足りなくなったときなどは、自動でオフになり、理由を表示します。続けるには `Ctrl+End` を押します。
 - 結果のあとにイベントや確認画面が出たときは何も押さないので、手で進めてください。
+- `F5` の設定メニュー：ゲームの途中で、オン/オフと、速く回す設定を切り替えられます。速く回す設定は 1 つのチェックで、大当たりの動画を飛ばす設定（`SkipResults`）と、高速モードの 6 つの部分（`FastWaits` など）をまとめて切り替えます。オン/オフは `Ctrl+End` と同じく、その起動の間だけです。燃料の倍率もバーで変えられます。バーの値は覚えず、起動のたびに設定ファイルの値から始まります。
 
 ### 主な設定
 
@@ -151,7 +159,7 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 ### マルチプレイ
 
 - 通信はしません。報酬は自分だけのもので、高速モードが変えるのも自分のミニゲームと画面のタイミングだけです。
-- 初期設定ではほかのハンターがいても動きます。`SoloOnly` を `true` にすると、同じ場所にほかのハンターがいるときや、クエストに 2 人以上いるときに止まります。セリエナでは、ロビーのほかの人が同じ場所のハンターとして数えられず、止まらないことがあります。
+- 一人のときも、ほかのハンターがいるときも、同じように動きます。
 
 ### 注意点
 
@@ -164,7 +172,6 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 ### おすすめの組み合わせ
 
 - MeldTicket40（錬金チケットを最大 40 枚まとめて使い、鑑定BOX の受け取りも自動で行う MOD）：蒸気機関と錬金という、拠点での繰り返し作業をどちらも減らせます。
-- ModMenu（F5 で開く MOD 切り替えメニュー）：ゲームの途中で、オン/オフと、速く回す設定を切り替えられます。速く回す設定は 1 つのチェックで、大当たりの動画を飛ばす設定（`SkipResults`）と、高速モードの 6 つの部分（`FastWaits` など）をまとめて切り替えます。オン/オフは `Ctrl+End` と同じく、その起動の間だけです。燃料の倍率もバーで変えられます。バーの値は覚えず、起動のたびに設定ファイルの値から始まります。
 
 ### 他の MOD との併用
 
@@ -187,9 +194,18 @@ Source: https://github.com/LoneWolfYamamoto/SteamAutoPress
 - zip をゲームフォルダ（`MonsterHunterWorld.exe` のある場所）に展開し、`nativePC\plugins\CSharp\SteamAutoPress\SteamAutoPress.dll` の位置に置かれるようにします。
 - 設定ファイル `nativePC\plugins\CSharp\SteamAutoPress\SteamAutoPress.json` は初回起動時に作られます。編集はゲームを閉じてから行ってください。
 
+### 設定メニュー（F5）
+
+- ゲーム中に `F5` を押すと、設定メニューが開きます。この MOD に入っているので、ほかに導入するものはありません。
+- メニューには、導入している SharpPluginLoader の MOD がすべて並びます。LoneWolfYamamoto の MOD は、ほとんどがゲーム中にオン/オフと設定を変えられます。
+- この作者の MOD を複数入れていても、メニューは 1 つだけです。
+- 初めは英語で、画面の上で日本語に切り替えられます。各 MOD の設定画面も同じ言語になります。メニューのキー（`MenuKey`）、言語、変えた値は `nativePC\plugins\CSharp\ModMenuSettings\ModMenuSettings.json` に残ります。自分の設定画面を持つ MOD の設定は、その MOD の json に残ります。
+- メニューで変えた値は、MOD の設定ファイルを書き換えても、次の起動でまた使われます。変えるときはメニューで変え直すか、ゲームを閉じて `ModMenuSettings.json` を削除してください。
+
 ### 削除
 
 - ゲームを閉じて `nativePC\plugins\CSharp\SteamAutoPress` フォルダを削除します。
+- この作者の MOD をすべて削除したら、`ModMenuSettings` フォルダも削除できます。
 
 ### 注意
 
